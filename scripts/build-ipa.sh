@@ -29,7 +29,7 @@ if [[ -z ${DEVELOPER_DIR:-} ]]; then
     # installed Xcode 26 or later when the default SDK is too old.
     default_sdk=$(/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -sdk iphoneos -version 2>/dev/null | sed -n 's/^SDKVersion: //p' | cut -d. -f1)
     if [[ -z $default_sdk || $default_sdk -lt 26 ]]; then
-        newest=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | sort -V | tail -1)
+        newest=$( { ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null || true; } | sort -V | tail -1)
         if [[ -n $newest ]]; then
             export DEVELOPER_DIR="$newest/Contents/Developer"
             echo "Using $DEVELOPER_DIR (default Xcode SDK ${default_sdk:-unknown} is older than iOS 26)"
