@@ -23,6 +23,19 @@ if [[ $gui_test == YES ]]; then artifact=LinuxRunner-GUI-Test; fi
 if [[ $qt_test == YES ]]; then artifact=LinuxRunner-Qt-Test; fi
 if [[ $browser_test == YES ]]; then artifact=LinuxRunner-Browser-Test; fi
 artifact="${ARTIFACT_NAME:-$artifact}"
+if [[ -z ${DEVELOPER_DIR:-} ]]; then
+    # BGContinuedProcessingTask (iOS 26 API) needs an iOS 26+ SDK. CI runners
+    # default /Applications/Xcode.app to Xcode 16.4, so pick the newest
+    # installed Xcode 26 or later when the default SDK is too old.
+    default_sdk=$(/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -sdk iphoneos -version 2>/dev/null | sed -n 's/^SDKVersion: //p' | cut -d. -f1)
+    if [[ -z $default_sdk || $default_sdk -lt 26 ]]; then
+        newest=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | sort -V | tail -1)
+        if [[ -n $newest ]]; then
+            export DEVELOPER_DIR="$newest/Contents/Developer"
+            echo "Using $DEVELOPER_DIR (default Xcode SDK ${default_sdk:-unknown} is older than iOS 26)"
+        fi
+    fi
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 python3 scripts/generate-gui-support-manifest.py --check
 # On-device pairing library (deps/lr-pairing), linked by the app target.
