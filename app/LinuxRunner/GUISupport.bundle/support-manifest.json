@@ -83,6 +83,81 @@
       "mode": "0644"
     },
     {
+      "name": "comet-app.css",
+      "sha256": "7b7c54489c051b89c3e1777735b4101b01a2fbe6ad5c6cfb5d98abd59aa1e891",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-app.js",
+      "sha256": "709b00e78685996f6a6e3ee0f2cdd4c2f23dd453cc14c085faf17060bce251d4",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-bloom.ogg",
+      "sha256": "90adb2858ab53d07cfa9edaef2a81b07d2785db32bf03cb05ffc03237399359f",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-breeze.ogg",
+      "sha256": "b3a0f9f17483ae0b7fef6479e2cadbec8aae5e9e6667217434a2bf27443542f2",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-index.html",
+      "sha256": "537379bc7fa21e58a4c582fc948ce120bb84cafe1d062ae73d805c92f98d51f1",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-launch.sh",
+      "sha256": "12677ccf03505378963a5d358a32c8065d96affd852f443f1796347f3851748e",
+      "mode": "0755"
+    },
+    {
+      "name": "comet-lobby.ogg",
+      "sha256": "34d9bd37ddfe54ab8a3cee98876f27f878035f493fd3cac782db541d2166f2d8",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-retroarch.cfg",
+      "sha256": "3a632808a76b0a6afed9298d8733fa55130a5a75bcd73b239643863cf3789376",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-back.ogg",
+      "sha256": "b87d885da6b059a43d266facef74d4180ec47b0c1c914dc50e2fa8e3570fe536",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-launch.ogg",
+      "sha256": "2f0354724667526edf27e355935dac99d2a04ea1a59463c743e0f16baee2a57b",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-move.ogg",
+      "sha256": "f91d2c7c763fc6fc3a0ec77576fa7492bec8cecf3b79b1a9f0ed0712406ec092",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-notify.ogg",
+      "sha256": "d79e2c39f3153f68be3f5549f04db2d247758ca21b7e7d362594d5a84d1be289",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-select.ogg",
+      "sha256": "b79285fa148bc9d978f0d6694e3cf8dac6f3a1693bb454e4bbf5594fb831ad03",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-sfx-tab.ogg",
+      "sha256": "d4a9dbacaf6425fc9633bbfb6dcb3b13012bd9c26c29c85bb0123f6400bf29eb",
+      "mode": "0644"
+    },
+    {
+      "name": "comet-vesper-console",
+      "sha256": "951a9f41bd78b635b60fef0c9c6931e3d1eee16b4bdf9d4f03616da1edbbffbf",
+      "mode": "0644"
+    },
+    {
       "name": "deb-extract.py",
       "sha256": "a6f2aeef768ad0cc68b93269ae90f2e63674cfcb9daf9a22eba3130c926d4750",
       "mode": "0644"
@@ -129,7 +204,7 @@
     },
     {
       "name": "desktop-profile.sh",
-      "sha256": "ffe397054aa071ee91d7dfb43139388954ad5e0c346b17d85f15cc317512a5e3",
+      "sha256": "9b8c7b06721d2c8634cac59625ae7e10dc254bd1dad7f38f22399f8d8b6db958",
       "mode": "0755"
     },
     {
@@ -356,6 +431,11 @@
       "name": "hyprland-preset.lua",
       "sha256": "8590ce1eacf0da1f6ad03a3c1dc659a4080e29d8c2baf8d25f28a4eaa1c76f7b",
       "mode": "0644"
+    },
+    {
+      "name": "initialize-comet.sh",
+      "sha256": "e4a33075b2c73e7faf7076917e07aad757fcd63920204cfceb5cd1235e33db32",
+      "mode": "0755"
     },
     {
       "name": "initialize-fedora.sh",

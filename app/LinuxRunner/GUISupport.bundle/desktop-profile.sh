@@ -363,9 +363,9 @@ build_audio_relay() {
 apply_flavor() {
     lr_flavor=$(cat /var/lib/linuxrunner/flavor 2>/dev/null || true)
     case "$lr_flavor" in
-        pop|zorin)
+        pop|zorin|comet)
             if [ ! -f "/var/lib/linuxrunner/$lr_flavor-initialized" ]; then
-                case "$lr_flavor" in pop) stage "Setting up Pop!_OS (System76's repository and defaults)";; zorin) stage "Setting up Zorin OS (Zorin's repositories and defaults)";; esac
+                case "$lr_flavor" in pop) stage "Setting up Pop!_OS (System76's repository and defaults)";; zorin) stage "Setting up Zorin OS (Zorin's repositories and defaults)";; comet) stage "Setting up Comet Phase 2 (vesper-console, soundtrack, RetroArch)";; esac
                 printf '#include "%s";\nAPT::Status-Fd "3";\n' "$SUPPORT_DIR/apt-unattended.conf" > "$SUPPORT_DIR/apt-progress.conf"
                 APT_CONFIG="$SUPPORT_DIR/apt-progress.conf" /bin/sh "./initialize-$lr_flavor.sh" 3>> "$SUPPORT_DIR/apt-status" || support_fail PROFILE "$lr_flavor-initialization"
             fi;;

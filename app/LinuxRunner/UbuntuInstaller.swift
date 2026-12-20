@@ -27,10 +27,10 @@ enum UbuntuImage {
 /// (GUISupport.bundle/initialize-<id>.sh). distributionID stays "ubuntu" so
 /// every Ubuntu code path applies; `flavor` records which one it is.
 enum UbuntuFlavor: String, CaseIterable {
-    case pop, zorin
-    var name: String { switch self { case .pop: return "Pop!_OS"; case .zorin: return "Zorin OS" } }
-    var version: String { switch self { case .pop: return "24.04"; case .zorin: return "18" } }
-    var vendor: String { switch self { case .pop: return "System76's signed Pop!_OS repository"; case .zorin: return "Zorin OS's signed Launchpad repositories" } }
+    case comet, pop, zorin
+    var name: String { switch self { case .comet: return "Comet"; case .pop: return "Pop!_OS"; case .zorin: return "Zorin OS" } }
+    var version: String { switch self { case .comet: return "1.0.0-alpha9"; case .pop: return "24.04"; case .zorin: return "18" } }
+    var vendor: String { switch self { case .comet: return "Comet Phase 2 (vesper-console, OGG soundtrack & RetroArch)"; case .pop: return "System76's signed Pop!_OS repository"; case .zorin: return "Zorin OS's signed Launchpad repositories" } }
 }
 
 enum UbuntuInstallError: LocalizedError {

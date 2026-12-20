@@ -14,7 +14,7 @@ struct SetupWizardView: View {
     var openDesktop: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("LinuxRunnerSetup.step") private var stepRaw = SetupStep.welcome.rawValue
-    @AppStorage("LinuxRunnerSetup.distribution") private var distribution = "debian"
+    @AppStorage("LinuxRunnerSetup.distribution") private var distribution = "comet"
     @AppStorage("LinuxRunnerSetup.root") private var setupRoot = ""
     @StateObject private var debian = DebianInstaller()
     @StateObject private var arch = ArchInstaller()
@@ -61,20 +61,20 @@ struct SetupWizardView: View {
     private var title: String {
         switch step {
         case .welcome: return "Welcome"; case .distribution: return "Choose Linux"; case .install: return "Install Linux"
-        case .relaunch: return "Restart LinuxRunner"; case .account: return "Your Account"; case .desktop: return "Desktop"; case .done: return "Ready"
+        case .relaunch: return "Restart Comet"; case .account: return "Your Account"; case .desktop: return "Desktop"; case .done: return "Ready"
         }
     }
 
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome:
-            Section { Text("LinuxRunner runs real ARM64 Linux programs on this iPhone with its own interpreter — no virtual machine.")
+            Section { Text("Comet runs real ARM64 Linux programs and the Comet Phase 2 console shell on this iPhone using LinuxRunner's engine — no virtual machine.")
                 Text("Setup installs Linux, creates your account and prepares the graphical desktop. Everything can be changed later in Settings.").foregroundStyle(.secondary) }
             if !manager.environments.isEmpty { Section { Text("Configure an existing environment or install another distribution. Your files and accounts are preserved.").font(.footnote) } }
             Section { Button("Continue") { stepRaw = SetupStep.distribution.rawValue } }
         case .distribution:
             Section(footer: Text("Debian is recommended. Arch Linux ARM is a rolling release with pacman and experimental X11/Wayland desktops. Fedora offers experimental DNF userspace with a lightweight X11 desktop. Ubuntu Base uses APT; Pop!_OS and Zorin OS build on it, and Void Linux is an independent, very light rolling release. Kali Linux is the official Kali userspace with its Xfce desktop and optional standard tools; kernel-level features such as monitor-mode Wi-Fi, raw packet capture and kernel modules are not available on iOS. Alpine is small and mainly for the terminal. SteamOS ARM64 is experimental: it is installed from Valve's SteamFrame recovery image (not official SteamOS support; Steam games are not supported). Desktop compatibility varies.")) {
-                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.version) (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
+                Picker("Distribution", selection: $distribution) { Text("Comet 1.0.0-alpha9 (ARM64) — recommended").tag("comet"); Text("Debian GNU/Linux 13 (ARM64)").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.version) (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
             }
             let installed = manager.environments.filter { ($0.distributionID ?? "alpine") == distribution }
             if !installed.isEmpty {
@@ -106,11 +106,11 @@ struct SetupWizardView: View {
         let manifest = try? DebianManifest.load()
         let steamManifest = try? SteamOSManifest.load()
         let alpineBytes = Int64((try? Bundle.main.url(forResource: "root", withExtension: "tar.gz")?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        let download = distribution == "debian" ? (manifest?.downloadBytes ?? 0) : distribution == "fedora" ? FedoraImage.bytes : distribution == "kali" ? KaliImage.bytes : ["ubuntu", "pop", "zorin"].contains(distribution) ? UbuntuImage.bytes : distribution == "void" ? VoidImage.bytes : distribution == "nixos" ? ImageDistribution.nixos.bytes : distribution == "manjaro" ? ImageDistribution.manjaro.bytes : distribution == "opensuse" ? 41_000_000 : distribution == "gentoo" ? 247_000_000 : 0
+        let download = distribution == "debian" ? (manifest?.downloadBytes ?? 0) : distribution == "fedora" ? FedoraImage.bytes : distribution == "kali" ? KaliImage.bytes : ["comet", "ubuntu", "pop", "zorin"].contains(distribution) ? UbuntuImage.bytes : distribution == "void" ? VoidImage.bytes : distribution == "nixos" ? ImageDistribution.nixos.bytes : distribution == "manjaro" ? ImageDistribution.manjaro.bytes : distribution == "opensuse" ? 41_000_000 : distribution == "gentoo" ? 247_000_000 : 0
         let installed = distribution == "debian" ? (manifest?.installedBytes ?? 0) : alpineBytes * 3
         Section("Storage") {
-            row("Download", distribution == "steamos" ? (steamManifest.flatMap { SteamOSInstaller.downloadedImage($0) } != nil ? "Already downloaded" : ByteCountFormatter.string(fromByteCount: steamManifest?.source?.bytes ?? 0, countStyle: .file) + " from Valve") : distribution == "arch" ? "Calculated from the signed package selection" : ["debian", "fedora", "kali", "ubuntu", "pop", "zorin", "void", "nixos", "manjaro", "opensuse", "gentoo"].contains(distribution) ? ByteCountFormatter.string(fromByteCount: download, countStyle: .file) : "None (included in the app)")
-            row(distribution == "debian" || distribution == "steamos" ? "Installed size" : "Installed size (estimate)", distribution == "steamos" ? ByteCountFormatter.string(fromByteCount: steamManifest?.installedBytes ?? 0, countStyle: .file) : distribution == "arch" ? "At least 1.5 GB free for base installation" : distribution == "void" ? "At least 1.5 GB free for base installation" : distribution == "nixos" ? "About 1.1 GB base; packages add more" : distribution == "manjaro" ? "At least 2 GB free for base installation" : distribution == "opensuse" ? "At least 1.5 GB free for base installation" : distribution == "gentoo" ? "About 1.5 GB base with the ebuild tree; at least 3 GB free" : distribution == "fedora" || ["ubuntu", "pop", "zorin"].contains(distribution) ? "At least 2 GB free for base installation" : distribution == "kali" ? "About 0.9 GB base; desktop about 2 GB more; standard tools about 6 GB more" : ByteCountFormatter.string(fromByteCount: installed, countStyle: .file))
+            row("Download", distribution == "steamos" ? (steamManifest.flatMap { SteamOSInstaller.downloadedImage($0) } != nil ? "Already downloaded" : ByteCountFormatter.string(fromByteCount: steamManifest?.source?.bytes ?? 0, countStyle: .file) + " from Valve") : distribution == "arch" ? "Calculated from the signed package selection" : ["comet", "debian", "fedora", "kali", "ubuntu", "pop", "zorin", "void", "nixos", "manjaro", "opensuse", "gentoo"].contains(distribution) ? ByteCountFormatter.string(fromByteCount: download, countStyle: .file) : "None (included in the app)")
+            row(distribution == "debian" || distribution == "steamos" ? "Installed size" : "Installed size (estimate)", distribution == "steamos" ? ByteCountFormatter.string(fromByteCount: steamManifest?.installedBytes ?? 0, countStyle: .file) : distribution == "arch" ? "At least 1.5 GB free for base installation" : distribution == "void" ? "At least 1.5 GB free for base installation" : distribution == "nixos" ? "About 1.1 GB base; packages add more" : distribution == "manjaro" ? "At least 2 GB free for base installation" : distribution == "opensuse" ? "At least 1.5 GB free for base installation" : distribution == "gentoo" ? "About 1.5 GB base with the ebuild tree; at least 3 GB free" : distribution == "fedora" || ["comet", "ubuntu", "pop", "zorin"].contains(distribution) ? "At least 2 GB free for base installation" : distribution == "kali" ? "About 0.9 GB base; desktop about 2 GB more; standard tools about 6 GB more" : ByteCountFormatter.string(fromByteCount: installed, countStyle: .file))
             row("Available", ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
         }
         if distribution == "debian" {
@@ -137,7 +137,7 @@ struct SetupWizardView: View {
                 else { Button("Install Kali Linux") { startInstall() }.disabled(free < Int64(2_000_000_000)) }
                 if let failure = kali.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
             } footer: { Text("Kali's official ARM64 root filesystem (\(KaliImage.version)), checked against its published SHA-256; packages come from Kali's signed archive. The image's preset root and kali passwords are locked at first start; you create your own account next. Runs with LinuxRunner, without a Linux kernel or systemd.") }
-        } else if ["ubuntu", "pop", "zorin"].contains(distribution) {
+        } else if ["comet", "ubuntu", "pop", "zorin"].contains(distribution) {
             let flavor = UbuntuFlavor(rawValue: distribution)
             Section {
                 if ubuntu.running { Text(ubuntu.message); ProgressView(value: ubuntu.fraction); Button("Cancel", role: .destructive) { ubuntu.cancel() } }
@@ -314,7 +314,7 @@ struct SetupWizardView: View {
             fedora.install { environment in manager.acceptInstalled(environment); finish(environment.rootfsName) }
         } else if distribution == "kali" {
             kali.install { environment in manager.acceptInstalled(environment); finish(environment.rootfsName) }
-        } else if ["ubuntu", "pop", "zorin"].contains(distribution) {
+        } else if ["comet", "ubuntu", "pop", "zorin"].contains(distribution) {
             ubuntu.flavor = UbuntuFlavor(rawValue: distribution)
             ubuntu.install { environment in manager.acceptInstalled(environment); finish(environment.rootfsName) }
         } else if distribution == "void" {
@@ -463,6 +463,7 @@ enum DesktopCatalog {
         "debian": ["linuxrunner", "xfce", "lxqt", "i3", "wayfire", "plasma", "mate", "cinnamon", "budgie"],
         "ubuntu": ["linuxrunner", "gnome", "xfce", "mate", "cinnamon", "budgie"],
         "zorin": ["linuxrunner", "gnome"],
+        "comet": ["linuxrunner", "xfce", "gnome"],
         "pop": ["linuxrunner", "xfce", "cosmic"],
         "kali": ["linuxrunner", "xfce"],
         "arch": ["linuxrunner", "lxqt", "i3", "enlightenment", "wayfire", "hyprland", "plasma", "xfce", "mate"],

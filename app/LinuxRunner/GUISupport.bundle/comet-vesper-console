@@ -1,0 +1,921 @@
+#!/usr/bin/python3
+"""vesper-console — Comet, the controller-first TV interface.
+
+A fullscreen GTK4 window hosting an HTML front end (WebKitGTK 6), shown by cage in the
+"Comet" session. This process owns what the page cannot do itself:
+  * gamepads: reads evdev directly (Xbox, DualShock/DualSense, Joy-Con/Pro via hid-nintendo)
+  * sound: GStreamer menu music loop + UI effects through PipeWire, with volumes
+  * the library, launch plans and play time through VesperCore's sandboxed games service
+  * launching games/apps, on-demand Flatpak installs, media kiosk windows, Desktop mode
+"""
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+import fcntl
+import glob
+
+sys.path.insert(0, "/usr/lib/vespercore")
+sys.path.insert(0, os.environ.get("VESPER_LIB", "/usr/lib/vesper"))
+SHARE = os.environ.get("VESPER_CONSOLE_SHARE", "/usr/share/vesper-console")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "vesper-console")
+DATA = os.path.expanduser("~/.local/share/vesper-console")
+RA_CFG = os.path.join(SHARE, "retroarch-comet.cfg")
+LOG = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-console.log")
+DEFAULTS = {"theme": "pop", "music": True, "musicVolume": 0.55, "sfx": True, "sfxVolume": 0.8,
+            "track": "lobby", "customTrack": "", "raUser": "", "fullscreenGames": True}
+OFFLINE = """<html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
+background:#eef0f8;font-family:Inter,sans-serif;color:#1d2140;cursor:none"><div style="text-align:center">
+<div style="font-size:6vh;font-weight:800">%(name)s needs the internet</div>
+<p style="font-size:2.4vh;color:#5d6386">Connect to Wi-Fi or Ethernet in Desktop mode, then try again.<br>
+Press Home or View on your controller to go back.</p><p style="font-size:1.6vh;color:#8a8fb0">%(err)s</p></div></body></html>"""
+
+
+def GLib_markup(t):
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;")
+
+
+TV_UA = ("Mozilla/5.0 (Linux; Tizen 2.3) AppleWebKit/538.1 (KHTML, like Gecko)"
+         "Version/2.3 TV Safari/538.1")
+
+
+def urllib_quote(p):
+    from urllib.parse import quote
+    return quote(p)
+
+
+def log(*a):
+    try:
+        with open(LOG, "a") as fh:
+            fh.write(time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a) + "\n")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ settings
+def load_settings():
+    s = dict(DEFAULTS)
+    try:
+        s.update(json.load(open(os.path.join(CONF, "settings.json"))))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_settings(s):
+    os.makedirs(CONF, exist_ok=True)
+    tmp = os.path.join(CONF, "settings.json.tmp")
+    json.dump(s, open(tmp, "w"), indent=1)
+    os.replace(tmp, os.path.join(CONF, "settings.json"))
+
+
+# ------------------------------------------------------------------ VesperCore
+def core(method, **args):
+    """games.* through the VesperCore bus; same code locally if the bus is down (dev/test)."""
+    try:
+        from vespercore.client import Client
+        c = Client(timeout=20)
+        try:
+            return c.call("games", method, **args)
+        finally:
+            c.close()
+    except OSError as e:
+        log("bus unavailable, local fallback:", e)
+        from vespercore.services import games as g
+        svc = g.Games()
+        os.environ.setdefault("VESPERCORE_GAMES_HOME", os.path.expanduser("~"))
+        svc.root = "/"
+        svc.path = lambda p: os.path.join(DATA, "state", p.strip("/").replace("/", "_"))
+        fn = getattr(svc, "m_" + method)
+        return fn(args, {"uid": os.getuid()})
+
+
+# ------------------------------------------------------------------ audio
+class Audio:
+    def __init__(self, settings):
+        import gi
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        self.Gst = Gst
+        self.s = settings
+        self.music = Gst.ElementFactory.make("playbin", "music")
+        self.music.set_property("volume", 0.0)
+        bus = self.music.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::eos", lambda *a: self.music.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, 0))
+        self.fx = {}
+        for f in glob.glob(os.path.join(SHARE, "sounds", "*.ogg")):
+            name = os.path.basename(f)[:-4]
+            self.fx[name] = [self._fx(f) for _ in range(3)]
+        self.rr = 0
+        self.ducked = False
+        self.apply()
+
+    def _fx(self, path):
+        p = self.Gst.ElementFactory.make("playbin", None)
+        p.set_property("uri", "file://" + path)
+        p.get_bus().add_signal_watch()
+        p.get_bus().connect("message::eos", lambda *a: p.set_state(self.Gst.State.READY))
+        p.set_state(self.Gst.State.PAUSED)
+        return p
+
+    def track_uri(self):
+        c = self.s.get("customTrack")
+        if self.s.get("track") == "custom" and c and os.path.exists(c):
+            return "file://" + c
+        t = os.path.join(SHARE, "music", self.s.get("track", "lobby") + ".ogg")
+        return "file://" + (t if os.path.exists(t) else os.path.join(SHARE, "music", "lobby.ogg"))
+
+    def apply(self, restart=False):
+        uri = self.track_uri()
+        if restart or self.music.get_property("current-uri") != uri:
+            self.music.set_state(self.Gst.State.NULL)
+            self.music.set_property("uri", uri)
+        on = self.s.get("music") and not self.ducked
+        self.music.set_property("volume", float(self.s.get("musicVolume", 0.5)) ** 2 if on else 0.0)
+        self.music.set_state(self.Gst.State.PLAYING if on else self.Gst.State.PAUSED)
+
+    def duck(self, yes):
+        self.ducked = yes
+        self.apply()
+
+    def play(self, name):
+        if not self.s.get("sfx") or name not in self.fx:
+            return
+        pool = self.fx[name]
+        p = pool[self.rr % len(pool)]
+        self.rr += 1
+        p.set_property("volume", float(self.s.get("sfxVolume", 0.8)) ** 2)
+        p.seek_simple(self.Gst.Format.TIME, self.Gst.SeekFlags.FLUSH, 0)
+        p.set_state(self.Gst.State.PLAYING)
+
+    def state(self):
+        _, st, _ = self.music.get_state(0)
+        return {"music": st.value_nick, "uri": self.music.get_property("current-uri"),
+                "volume": round(self.music.get_property("volume"), 3)}
+
+
+class Player:
+    """Local music player (~/Music)."""
+    EXT = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav", ".m4a")
+
+    def __init__(self, audio):
+        Gst = audio.Gst
+        self.Gst, self.audio = Gst, audio
+        self.p = Gst.ElementFactory.make("playbin", "player")
+        self.p.get_bus().add_signal_watch()
+        self.p.get_bus().connect("message::eos", lambda *a: self.next())
+        self.queue, self.i = [], -1
+
+    def scan(self):
+        root = os.path.expanduser("~/Music")
+        out = []
+        for d, _, files in os.walk(root):
+            for f in sorted(files):
+                if f.lower().endswith(self.EXT):
+                    p = os.path.join(d, f)
+                    out.append({"path": p, "title": os.path.splitext(f)[0].replace("_", " "),
+                                "album": os.path.basename(d) if d != root else "Music"})
+        return out[:2000]
+
+    def play(self, path, queue=None):
+        if queue:
+            self.queue = queue
+        self.i = self.queue.index(path) if path in self.queue else -1
+        self.p.set_state(self.Gst.State.NULL)
+        self.p.set_property("uri", "file://" + path)
+        self.p.set_state(self.Gst.State.PLAYING)
+        self.audio.duck(True)
+        return self.now()
+
+    def next(self):
+        if self.queue and self.i + 1 < len(self.queue):
+            return self.play(self.queue[self.i + 1])
+        return self.stop()
+
+    def toggle(self):
+        _, st, _ = self.p.get_state(0)
+        playing = st == self.Gst.State.PLAYING
+        self.p.set_state(self.Gst.State.PAUSED if playing else self.Gst.State.PLAYING)
+        self.audio.duck(not playing)
+        return self.now()
+
+    def stop(self):
+        self.p.set_state(self.Gst.State.NULL)
+        self.audio.duck(False)
+        return self.now()
+
+    def now(self):
+        _, st, _ = self.p.get_state(0)
+        uri = self.p.get_property("current-uri") or ""
+        return {"state": st.value_nick, "path": uri[7:] if uri.startswith("file://") else ""}
+
+
+# ------------------------------------------------------------------ gamepads (evdev)
+EV_KEY, EV_ABS = 1, 3
+BTN = {304: "a", 305: "b", 307: "x", 308: "y", 310: "lb", 311: "rb", 314: "select", 315: "start",
+       316: "home", 544: "up", 545: "down", 546: "left", 547: "right"}
+FMT = "llHHi"
+SZ = struct.calcsize(FMT)
+
+
+def ioc(dirn, typ, nr, size):
+    return (dirn << 30) | (size << 16) | (ord(typ) << 8) | nr
+
+
+def is_gamepad(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    buf = bytearray(96)
+    try:
+        fcntl.ioctl(fd, ioc(2, "E", 0x20 + EV_KEY, len(buf)), buf)
+    except OSError:
+        os.close(fd)
+        return None
+    bits = int.from_bytes(buf, "little")
+    if bits >> 0x130 & 1 or bits >> 0x120 & 1:      # BTN_GAMEPAD / BTN_JOYSTICK
+        name = bytearray(128)
+        try:
+            fcntl.ioctl(fd, ioc(2, "E", 0x06, len(name)), name)
+        except OSError:
+            pass
+        absinfo = {}
+        for code in (0, 1):
+            ai = bytearray(24)
+            try:
+                fcntl.ioctl(fd, ioc(2, "E", 0x40 + code, 24), ai)
+                v, mn, mx = struct.unpack("iii", bytes(ai[:12]))
+                absinfo[code] = (mn, mx)
+            except OSError:
+                pass
+        return fd, name.split(b"\0")[0].decode(errors="replace"), absinfo
+    os.close(fd)
+    return None
+
+
+class Pads:
+    def __init__(self, emit):
+        from gi.repository import GLib
+        self.GLib, self.emit = GLib, emit
+        self.devs = {}
+        GLib.timeout_add_seconds(2, self.discover)
+        self.discover()
+
+    def discover(self):
+        for path in glob.glob("/dev/input/event*"):
+            if path in self.devs:
+                continue
+            r = is_gamepad(path)
+            if not r:
+                continue
+            fd, name, absinfo = r
+            st = {"fd": fd, "name": name, "abs": absinfo, "axis": {0: 0, 1: 0}, "rep": None}
+            st["watch"] = self.GLib.io_add_watch(fd, self.GLib.IO_IN | self.GLib.IO_HUP | self.GLib.IO_ERR,
+                                                 self.read, path)
+            self.devs[path] = st
+            log("gamepad", path, name)
+            self.emit("pad", {"event": "connected", "name": name})
+        return True
+
+    def read(self, fd, cond, path):
+        st = self.devs.get(path)
+        try:
+            data = os.read(fd, SZ * 64)
+        except OSError:
+            data = b""
+        if not data or cond & (self.GLib.IO_HUP | self.GLib.IO_ERR):
+            os.close(fd)
+            self.devs.pop(path, None)
+            self.emit("pad", {"event": "disconnected", "name": st["name"] if st else ""})
+            return False
+        for i in range(0, len(data) - SZ + 1, SZ):
+            _, _, typ, code, val = struct.unpack(FMT, data[i:i + SZ])
+            if typ == EV_KEY and code in BTN and val == 1:
+                self.emit("button", BTN[code])
+            elif typ == EV_ABS and code in (16, 17):          # d-pad hat
+                if val:
+                    self.emit("button", ("left" if val < 0 else "right") if code == 16 else ("up" if val < 0 else "down"))
+            elif typ == EV_ABS and code in (0, 1) and code in st["abs"]:
+                mn, mx = st["abs"][code]
+                norm = (2 * (val - mn) / max(1, mx - mn)) - 1
+                prev = st["axis"][code]
+                cur = -1 if norm < -0.6 else 1 if norm > 0.6 else (prev if abs(norm) > 0.4 else 0)
+                if cur != prev:
+                    st["axis"][code] = cur
+                    if cur:
+                        self.emit("button", ("left" if cur < 0 else "right") if code == 0 else ("up" if cur < 0 else "down"))
+        return True
+
+
+# ------------------------------------------------------------------ app
+class Console:
+    def __init__(self):
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import GLib, Gdk, Gtk, WebKit
+        self.GLib, self.Gdk, self.Gtk, self.WebKit = GLib, Gdk, Gtk, WebKit
+        self.s = load_settings()
+        self.audio = Audio(self.s)
+        self.player = Player(self.audio)
+        self.kiosk = None
+        self.kiosk_offline = False
+        self.running = {}
+        self.ra_pids = set()
+        self.cover_tried, self.cover_busy = set(), False
+        self.app = Gtk.Application(application_id="org.vesperos.Console")
+        self.app.connect("activate", self.activate)
+
+    # -- page bridge
+    def emit(self, kind, payload):
+        if kind == "button" and self.ra_pids:
+            # RetroArch is on screen: the pad belongs to it, not to the home screen hidden behind it.
+            # Home always brings the user back to Comet Home.
+            if payload == "home":
+                self.GLib.idle_add(lambda: self.stop_retroarch() and False)
+            return
+        if kind == "button" and self.kiosk is not None:
+            return self.kiosk_input(payload)
+        js = "window.vc && window.vc.event(%s, %s)" % (json.dumps(kind), json.dumps(payload))
+        self.view.evaluate_javascript(js, -1, None, None, None, None, None)
+
+    # -- keyboard: handled here, in the capture phase of every Comet window, so Home/Esc/Back work
+    # no matter which web view (home screen, YouTube, Plex, the offline page) has keyboard focus.
+    def nav_key(self, keyval, state, kiosk):
+        Gdk = self.Gdk
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
+            return False
+        K = Gdk
+        home = (K.KEY_Home, K.KEY_HomePage, K.KEY_KP_Home, K.KEY_Launch1)
+        back = (K.KEY_Escape, K.KEY_BackSpace, K.KEY_Back)
+        if keyval in home:
+            btn = "home"
+        elif keyval in back:
+            if kiosk and not self.kiosk_offline:
+                return False               # a live web app gets Esc/Backspace as its own Back
+            btn = "b"
+        elif kiosk:
+            return False                   # everything else goes to the web app untouched
+        else:
+            names = {K.KEY_Up: "up", K.KEY_Down: "down", K.KEY_Left: "left", K.KEY_Right: "right",
+                     K.KEY_Return: "a", K.KEY_KP_Enter: "a", K.KEY_q: "lb", K.KEY_Q: "lb",
+                     K.KEY_e: "rb", K.KEY_E: "rb", K.KEY_y: "y", K.KEY_Y: "y"}
+            btn = names.get(keyval)
+            if not btn:
+                return False
+        log("key", btn, "kiosk" if kiosk else "home")
+        self.GLib.idle_add(lambda: self.emit("button", btn) and False)
+        return True
+
+    def watch_keys(self, win, kiosk):
+        ctl = self.Gtk.EventControllerKey()
+        ctl.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
+        ctl.connect("key-pressed", lambda c, keyval, code, state: self.nav_key(keyval, state, kiosk))
+        win.add_controller(ctl)
+
+    def on_message(self, ucm, value):
+        msg = json.loads(value.to_string())
+
+        def work():
+            try:
+                reply = {"ok": True, "result": self.handle(msg["op"], msg.get("args") or {})}
+            except Exception as e:  # shown in the page, never crash the console
+                log("op failed", msg.get("op"), repr(e))
+                reply = {"ok": False, "error": str(e)}
+            self.GLib.idle_add(lambda: self.view.evaluate_javascript(
+                "window.vc.reply(%d, %s)" % (msg["id"], json.dumps(json.dumps(reply))), -1, None, None, None, None, None) and False)
+        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check", "install_disks"):
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+
+    def handle(self, op, a):
+        if op == "hello":
+            return {"settings": self.s, "user": os.environ.get("USER", ""), "audio": self.audio.state(),
+                    "live": self.is_live(), "version": self.comet_version()}
+        if op == "sfx":
+            self.GLib.idle_add(lambda: self.audio.play(a.get("name", "")) and False)
+            return True
+        if op == "set":
+            for k, v in a.items():
+                if k in DEFAULTS:
+                    self.s[k] = v
+            save_settings(self.s)
+            if {"music", "musicVolume", "track", "customTrack"} & set(a):
+                self.GLib.idle_add(lambda: self.audio.apply() and False)
+            if "raUser" in a or "raPassword" in a:
+                self.retroachievements(a.get("raUser", ""), a.get("raPassword", ""))
+            return self.s
+        if op == "library":
+            return self.library()
+        if op == "emulators":
+            return core("emulators")
+        if op == "stats":
+            return core("stats")
+        if op == "controllers":
+            return core("controllers")
+        if op == "launch":
+            return self.launch(a)
+        if op == "install":
+            return self.install(a["key"])
+        if op == "music_list":
+            return self.player.scan()
+        if op == "music_play":
+            return self.player.play(a["path"], a.get("queue"))
+        if op == "music_toggle":
+            return self.player.toggle()
+        if op == "music_stop":
+            return self.player.stop()
+        if op == "media":
+            self.GLib.idle_add(lambda: self.open_kiosk(a["app"]) and False)
+            return True
+        if op == "desktop_mode":
+            return self.desktop_mode()
+        if op == "update_check":
+            return self.update_check()
+        if op in ("update_apply", "update_rollback"):
+            return self.update_start("apply" if op == "update_apply" else "rollback")
+        if op == "install_disks":
+            return self.install_disks()
+        if op == "install_start":
+            return self.install_start(a.get("mode"), a.get("disk"))
+        if op == "power":
+            subprocess.Popen(["systemctl", "poweroff" if a.get("what") == "off" else "reboot"])
+            return True
+        if op == "audio_state":
+            return self.audio.state()
+        raise RuntimeError("unknown op " + op)
+
+    # -- cover art (comet_covers): local art now, the rest is fetched in the background
+    def library(self):
+        import comet_covers as covers
+        lib = core("library")
+        todo = []
+        for g in lib:
+            p = covers.quick(g)
+            if p:
+                g["cover"] = "file://" + urllib_quote(p)
+            else:
+                todo.append(dict(g))
+            g.pop("path", None)
+        fresh = [g for g in todo if g["id"] not in self.cover_tried]
+        if fresh and not self.cover_busy:
+            self.cover_busy = True
+            threading.Thread(target=self.fetch_covers, args=(fresh,), daemon=True).start()
+        return lib
+
+    def fetch_covers(self, games):
+        import comet_covers as covers
+        try:
+            for g in games:
+                self.cover_tried.add(g["id"])
+                try:
+                    p = covers.resolve(g)
+                except Exception as e:  # offline, rate limit, odd file: show the title card, try again next start
+                    log("cover", g.get("stem"), repr(e)[:120])
+                    continue
+                if p:
+                    url = "file://" + urllib_quote(p)
+                    self.GLib.idle_add(lambda i=g["id"], u=url: self.emit("cover", {"id": i, "url": u}) and False)
+        finally:
+            self.cover_busy = False
+
+    # -- RetroAchievements: RetroArch signs in with the user's own account
+    def retroachievements(self, user, password):
+        cfg = os.path.expanduser("~/.config/retroarch/retroarch.cfg")
+        os.makedirs(os.path.dirname(cfg), exist_ok=True)
+        lines = open(cfg).read().splitlines() if os.path.exists(cfg) else []
+        want = {"cheevos_enable": "true" if user else "false", "cheevos_username": user,
+                "cheevos_hardcore_mode_enable": "false", "cheevos_badges_enable": "true"}
+        if password:
+            want["cheevos_password"] = password
+            want["cheevos_token"] = ""
+        keep = [ln for ln in lines if ln.split("=")[0].strip() not in want]
+        keep += ['%s = "%s"' % (k, v.replace('"', "")) for k, v in want.items()]
+        open(cfg, "w").write("\n".join(keep) + "\n")
+        os.chmod(cfg, 0o600)
+
+    # -- launching
+    def spawn(self, argv, gid=None, title=""):
+        env = dict(os.environ)
+        if argv and os.path.basename(argv[0]) == "retroarch" and os.path.exists(RA_CFG):
+            # Comet's RetroArch settings (Wayland keyboard input, Esc quits) on top of the user's config
+            argv = [argv[0], "--appendconfig", RA_CFG] + list(argv[1:])
+        log("launch", argv)
+        p = subprocess.Popen(argv, env=env, stdout=open(LOG, "a"), stderr=subprocess.STDOUT, start_new_session=True)
+        t0 = time.time()
+        self.running[p.pid] = gid
+        if os.path.basename(argv[0]) == "retroarch":
+            self.ra_pids.add(p.pid)
+        self.GLib.idle_add(lambda: self.audio.duck(True) and False)
+
+        def done(pid, status):
+            secs = int(time.time() - t0)
+            self.running.pop(pid, None)
+            self.ra_pids.discard(pid)
+            self.GLib.idle_add(self.focus_home)
+            if gid:
+                try:
+                    core("record_play", id=gid, seconds=secs, title=title)
+                except Exception as e:
+                    log("record_play", e)
+            if not self.running:
+                self.audio.duck(False)
+            self.emit("exited", {"id": gid, "seconds": secs, "code": status})
+        self.GLib.child_watch_add(self.GLib.PRIORITY_DEFAULT, p.pid, done)
+        return {"pid": p.pid}
+
+    def stop_retroarch(self):
+        # Home on the pad: close RetroArch (it saves and exits on SIGTERM), then make sure it is gone
+        import signal
+        for pid in list(self.ra_pids):
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except OSError:
+                self.ra_pids.discard(pid)
+
+        def force():
+            for pid in list(self.ra_pids):
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            return False
+        self.GLib.timeout_add_seconds(5, force)
+        return False
+
+    APPS = {"steam": ["flatpak", "run", "com.valvesoftware.Steam", "-gamepadui"],
+            "heroic": ["flatpak", "run", "com.heroicgameslauncher.hgl"],
+            "lutris": ["flatpak", "run", "net.lutris.Lutris"],
+            "shadps4": ["flatpak", "run", "net.shadps4.shadPS4"],
+            "ryubing": ["flatpak", "run", "app.ryujinx.Ryujinx"],
+            "retroarch": ["retroarch", "-f"],
+            "plexhtpc": ["flatpak", "run", "tv.plex.PlexHTPC"]}
+
+    def launch(self, a):
+        if "app" in a:
+            key = a["app"]
+            if key == "xenia":
+                return self.spawn([os.path.join(os.path.expanduser("~"), ".local/share/vesper-console/xenia/xenia_canary")])
+            if key == "ryubing":
+                # Flathub renamed Ryubing; launch whichever id is actually installed
+                home = os.path.expanduser("~")
+                for appid in ("app.ryujinx.Ryujinx", "io.github.ryubing.Ryujinx"):
+                    if any(os.path.isdir(os.path.join(b, "app", appid)) for b in
+                           ("/var/lib/flatpak", os.path.join(home, ".local/share/flatpak"))):
+                        return self.spawn(["flatpak", "run", appid])
+            return self.spawn(self.APPS[key])
+        plan = core("launch_plan", id=a["id"])
+        if not plan.get("installed"):
+            return {"needs": plan["needs"]}
+        return self.spawn(plan["argv"], plan["id"], plan["title"])
+
+    XENIA_REPO = "https://github.com/xenia-canary/xenia-canary-releases"
+    # asset names upstream has used for the Linux build (it became "xenia_canary_linux.tar_.xz")
+    XENIA_ASSETS = ("xenia_canary_linux.tar_.xz", "xenia_canary_linux.tar.xz")
+
+    def xenia_urls(self):
+        """Download URLs for the newest official Linux build: read the real asset name from the
+        latest release page first, then fall back to the known names."""
+        urls = []
+        try:
+            tag_url = subprocess.run(["curl", "-fsSL", "--connect-timeout", "20", "-o", "/dev/null",
+                                      "-w", "%{url_effective}", self.XENIA_REPO + "/releases/latest"],
+                                     capture_output=True, text=True, timeout=60).stdout.strip()
+            tag = tag_url.rsplit("/tag/", 1)[1] if "/tag/" in tag_url else ""
+            if tag:
+                page = subprocess.run(["curl", "-fsSL", "--connect-timeout", "20",
+                                       self.XENIA_REPO + "/releases/expanded_assets/" + tag],
+                                      capture_output=True, text=True, timeout=60).stdout
+                import re
+                for href in re.findall(r'href="(/xenia-canary/xenia-canary-releases/releases/download/[^"]+)"', page):
+                    name = href.rsplit("/", 1)[1].lower()
+                    if "linux" in name and ".tar" in name:
+                        urls.append("https://github.com" + href)
+        except (OSError, subprocess.SubprocessError, IndexError) as ex:
+            log("xenia: release lookup failed", repr(ex))
+        urls += [self.XENIA_REPO + "/releases/latest/download/" + n for n in self.XENIA_ASSETS]
+        return list(dict.fromkeys(urls))
+
+    def install_xenia(self, prog):
+        import tarfile
+        d = os.path.join(DATA, "xenia")
+        os.makedirs(d, exist_ok=True)
+        tar = os.path.join(d, "download.tar.xz")
+        prog("Finding the newest Xenia Canary build on github.com/xenia-canary")
+        got = False
+        for url in self.xenia_urls():
+            try:
+                os.unlink(tar)
+            except OSError:
+                pass
+            p = subprocess.Popen(["curl", "-fsSL", "--connect-timeout", "20", "--retry", "2", "-o", tar, url],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            while True:
+                try:
+                    p.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    try:
+                        prog("Downloading Xenia Canary · %.1f MB" % (os.path.getsize(tar) / 1e6))
+                    except OSError:
+                        pass
+            if p.returncode == 0 and os.path.getsize(tar) > 0:
+                got = True
+                break
+            log("xenia: download failed", url, p.returncode, (p.stderr.read() or "").strip()[-200:])
+        if not got:
+            return False, "Couldn't download Xenia Canary from GitHub. Check the network and try again."
+        prog("Unpacking Xenia Canary")
+        # Python unpacks the .xz itself, so this does not need the xz tool on the system
+        try:
+            with tarfile.open(tar, "r:*") as t:
+                m = next((m for m in t.getmembers() if m.isfile() and os.path.basename(m.name) == "xenia_canary"), None)
+                if m is None:
+                    return False, "The Xenia Canary download did not contain the Linux program."
+                src = t.extractfile(m)
+                dst = os.path.join(d, "xenia_canary")
+                with open(dst + ".part", "wb") as out:
+                    shutil.copyfileobj(src, out)
+            os.chmod(dst + ".part", 0o755)
+            os.replace(dst + ".part", dst)
+        except (OSError, tarfile.TarError, EOFError) as ex:
+            log("xenia: unpack failed", repr(ex))
+            return False, "Couldn't unpack Xenia Canary: %s" % ex
+        finally:
+            try:
+                os.unlink(tar)
+            except OSError:
+                pass
+        return True, "Xenia Canary is installed"
+
+    def install(self, key):
+        emus = core("emulators")
+        e = emus[key]
+        name = e.get("name", key)
+
+        # "appinstall", not "install": "install" is the Install Comet to disk progress
+        # channel, and sharing it made app installs open the system installer's Restart sheet
+        def prog(text, done=False, ok=True):
+            self.GLib.idle_add(lambda: self.emit("appinstall", {"key": key, "name": name, "text": text,
+                                                                "done": done, "ok": ok}) and False)
+        msg = None
+        if "flatpak" in e:
+            prog("Installing %s from Flathub" % name)
+            subprocess.run(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
+                            "https://dl.flathub.org/repo/flathub.flatpakrepo"], capture_output=True)
+            p = subprocess.Popen(["flatpak", "install", "--user", "-y", "--noninteractive", "flathub", e["flatpak"]],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in p.stdout:
+                line = line.strip()
+                if line:
+                    prog(line[-90:])
+            ok = p.wait() == 0
+        elif key == "xenia":
+            ok, msg = self.install_xenia(prog)
+        else:
+            ok = False
+        if ok and not core("emulators").get(key, {}).get("installed"):
+            ok, msg = False, "%s finished installing but Comet can't find it yet." % name
+        prog(msg or ("%s is installed" % name if ok else "Install failed (check the network)"), True, ok)
+        return {"ok": ok}
+
+    # -- media kiosk windows (YouTube TV, Plex web)
+    URLS = {"youtube": "https://www.youtube.com/tv", "plex": "https://app.plex.tv/desktop/"}
+
+    def open_kiosk(self, which):
+        Gtk, WebKit = self.Gtk, self.WebKit
+        win = Gtk.ApplicationWindow(application=self.app, title=which)
+        view = WebKit.WebView()
+        st = view.get_settings()
+        if which == "youtube":
+            st.set_user_agent(TV_UA)
+        st.set_enable_media(True)
+        st.set_media_playback_requires_user_gesture(False)
+        self.kiosk_offline = False
+        view.load_uri(self.URLS[which])
+        name = {"youtube": "YouTube", "plex": "Plex"}[which]
+
+        def failed(v, event, uri, err):
+            if self.kiosk is None or self.kiosk[1] is not v:
+                return True
+            self.kiosk_offline = True      # on the offline page Esc/Backspace/B go back too
+            v.load_html(OFFLINE % {"name": name, "err": GLib_markup(err.message)}, None)
+            return True
+        view.connect("load-failed", failed)
+        win.set_child(view)
+        self.kiosk = (win, view)
+        self.watch_keys(win, True)
+        self.audio.duck(True)
+
+        def closed(*a):
+            self.kiosk = None
+            self.kiosk_offline = False
+            self.audio.duck(False)
+            self.emit("kiosk", "closed")
+            self.GLib.idle_add(self.focus_home)
+            return False
+        win.connect("close-request", closed)
+        win.present()
+        view.grab_focus()
+        self.fullscreen_later(win)
+
+    def focus_home(self):
+        # after a web app / game closes, give the keyboard back to the Comet home screen
+        try:
+            self.win.present()
+            self.view.grab_focus()
+        except Exception as e:
+            log("focus_home", e)
+        return False
+
+    KEYS = {"up": ("ArrowUp", 38), "down": ("ArrowDown", 40), "left": ("ArrowLeft", 37), "right": ("ArrowRight", 39),
+            "a": ("Enter", 13), "b": ("Escape", 27), "x": (" ", 32), "start": ("Enter", 13)}
+
+    def kiosk_input(self, btn):
+        win, view = self.kiosk
+        if btn in ("home", "select") or (btn == "b" and self.kiosk_offline):
+            win.close()
+            return
+        if btn in self.KEYS:
+            k, code = self.KEYS[btn]
+            js = ("(function(){var t=document.activeElement||document.body;['keydown','keyup'].forEach(function(n){"
+                  "var e=new KeyboardEvent(n,{key:%s,bubbles:true,cancelable:true});"
+                  "Object.defineProperty(e,'keyCode',{get:function(){return %d}});"
+                  "Object.defineProperty(e,'which',{get:function(){return %d}});t.dispatchEvent(e);});})()"
+                  % (json.dumps(k), code, code))
+            view.evaluate_javascript(js, -1, None, None, None, None, None)
+
+    def desktop_mode(self):
+        p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@desktop.service"], capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr.strip() or "could not switch")
+        return True
+
+    # -- system update (vesper-comet-update; the root work runs as vesper-comet-update@apply|rollback.service)
+    UPD_STATUS = "/run/vesper-comet-update/status.json"
+
+    def is_live(self):
+        try:
+            return os.path.isdir("/cdrom/casper") or "boot=casper" in open("/proc/cmdline").read().split()
+        except OSError:
+            return False
+
+    def comet_version(self):
+        try:
+            for ln in open("/etc/comet-release"):
+                if ln.startswith("VERSION="):
+                    return ln.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        return "@VERSION@"
+
+    def update_check(self):
+        p = subprocess.run(["/usr/sbin/vesper-comet-update", "check"], capture_output=True, text=True, timeout=90)
+        try:
+            r = json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError((p.stderr.strip() or "the update check failed")[-200:])
+        r["live"] = self.is_live()
+        r["canRollback"] = (not r["live"]) and os.path.exists("/var/lib/vesper/comet-last-update.json")
+        return r
+
+    def update_start(self, what):
+        if self.is_live():
+            raise RuntimeError("Comet is running from the USB. Updates work once Comet is installed.")
+        try:
+            t0 = os.stat(self.UPD_STATUS).st_mtime
+        except OSError:
+            t0 = 0
+        p = subprocess.run(["systemctl", "start", "--no-block", "vesper-comet-update@%s.service" % what],
+                           capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr.strip() or "could not start the update")
+        started = time.time()
+
+        ticks = [0]
+
+        def poll():
+            ticks[0] += 1
+            try:
+                st = os.stat(self.UPD_STATUS)
+                d = json.load(open(self.UPD_STATUS)) if st.st_mtime > t0 else None
+            except (OSError, ValueError):
+                d = None
+            if d:
+                self.emit("update", d)
+                if d.get("done"):
+                    return False
+                # Detect if the updater unit exited unexpectedly without writing done=true
+                if ticks[0] % 5 == 0:
+                    chk = subprocess.run(["systemctl", "is-active", "vesper-comet-update@%s.service" % what],
+                                         capture_output=True, text=True)
+                    if chk.stdout.strip() in ("inactive", "failed", "dead"):
+                        try:
+                            d2 = json.load(open(self.UPD_STATUS))
+                            if d2.get("done"):
+                                self.emit("update", d2)
+                                return False
+                        except (OSError, ValueError):
+                            pass
+                        self.emit("update", {"done": True, "ok": False, "pct": d.get("pct", 0),
+                                             "text": "The updater stopped unexpectedly (see /var/log/vesper-comet-update-boot.log or journalctl -u vesper-comet-update@%s)." % what})
+                        return False
+            elif time.time() - started > 60:
+                self.emit("update", {"done": True, "ok": False, "pct": 0,
+                                     "text": "The updater did not start (journalctl -u vesper-comet-update@%s)." % what})
+                return False
+            return True
+        self.GLib.timeout_add(1000, poll)
+        return True
+
+    # -- install Comet to disk / repair an installed Comet (live USB only; the root work runs as
+    #    vesper-comet-install@fresh-<disk>|repair-<disk>.service, which refuses anything but a listed disk)
+    INS_STATUS = "/run/vesper-comet-install/status.json"
+
+    def install_disks(self):
+        if not self.is_live():
+            raise RuntimeError("Installing works from the Comet USB.")
+        p = subprocess.run(["/usr/sbin/vesper-comet-install", "disks"], capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError((p.stderr.strip() or "could not list the disks")[-200:])
+
+    def install_start(self, mode, disk):
+        import re as _re
+        if not self.is_live():
+            raise RuntimeError("Installing works from the Comet USB.")
+        if mode not in ("fresh", "repair") or not _re.match(r"^[a-z0-9]+$", str(disk or "")):
+            raise RuntimeError("bad request")
+        try:
+            t0 = os.stat(self.INS_STATUS).st_mtime
+        except OSError:
+            t0 = 0
+        unit = "vesper-comet-install@%s-%s.service" % (mode, disk)
+        p = subprocess.run(["systemctl", "start", "--no-block", unit], capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr.strip() or "could not start the install")
+        started = time.time()
+
+        def poll():
+            try:
+                st = os.stat(self.INS_STATUS)
+                d = json.load(open(self.INS_STATUS)) if st.st_mtime > t0 else None
+            except (OSError, ValueError):
+                d = None
+            if d:
+                self.emit("install", d)
+                if d.get("done"):
+                    return False
+            elif time.time() - started > 60:
+                self.emit("install", {"done": True, "ok": False, "pct": 0,
+                                      "text": "The installer did not start (journalctl -u %s)." % unit})
+                return False
+            return True
+        self.GLib.timeout_add(1000, poll)
+        return True
+
+    def activate(self, a):
+        Gtk, WebKit = self.Gtk, self.WebKit
+        win = Gtk.ApplicationWindow(application=a, title="Comet")
+        self.win = win
+        win.set_default_size(1920, 1080)
+        self.watch_keys(win, False)
+        # whenever the home window becomes active again, put keyboard focus back in the page
+        win.connect("notify::is-active", lambda w, p: w.is_active() and self.view.grab_focus())
+        ucm = WebKit.UserContentManager()
+        ucm.register_script_message_handler("vc", None)
+        ucm.connect("script-message-received::vc", self.on_message)
+        self.view = WebKit.WebView(user_content_manager=ucm)
+        self.view.set_focusable(True)
+        self.view.get_settings().set_enable_developer_extras(False)
+        self.view.get_settings().set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ALWAYS
+                                                                  if glob.glob("/dev/dri/renderD*") and not os.environ.get("VESPER_CONSOLE_SOFT") else WebKit.HardwareAccelerationPolicy.NEVER)
+        self.view.load_uri("file://" + os.path.join(SHARE, "index.html"))
+        win.set_child(self.view)
+        win.present()
+        self.fullscreen_later(win)
+        self.pads = Pads(self.emit)
+
+    def fullscreen_later(self, win):
+        # cage already gives its window the whole output. Asking for fullscreen before the
+        # first commit trips a wlroots assertion in cage, so only do it elsewhere, after mapping.
+        if os.environ.get("XDG_CURRENT_DESKTOP") == "VesperConsole":
+            return
+        self.GLib.timeout_add(300, lambda: win.fullscreen() and False)
+
+    def run(self):
+        return self.app.run([])
+
+
+if __name__ == "__main__":
+    os.makedirs(DATA, exist_ok=True)
+    sys.exit(Console().run())

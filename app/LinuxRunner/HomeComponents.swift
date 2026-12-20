@@ -259,7 +259,8 @@ struct CatalogDistribution: Identifiable {
     let id: String, name: String, summary: String, detail: String
     let experimental: Bool
     static let all: [CatalogDistribution] = [
-        .init(id: "debian", name: "Debian 13", summary: "Recommended", detail: "Stable, widest app support, all desktops", experimental: false),
+        .init(id: "comet", name: "Comet 1.0.0-alpha9", summary: "Console Edition", detail: "Ubuntu ARM64 base with real vesper-console, soundtrack & RetroArch", experimental: false),
+        .init(id: "debian", name: "Debian 13", summary: "Stable", detail: "Stable, widest app support, all desktops", experimental: false),
         .init(id: "arch", name: "Arch Linux ARM", summary: "Rolling release", detail: "pacman, X11 and Wayland desktops, KDE Plasma", experimental: false),
         .init(id: "fedora", name: "Fedora 44", summary: "DNF userspace", detail: "Lightweight desktop and KDE Plasma", experimental: false),
         .init(id: "ubuntu", name: "Ubuntu 24.04", summary: "Ubuntu Base", detail: "APT, i3 and Ubuntu GNOME", experimental: false),
@@ -290,6 +291,7 @@ struct DistroBadge: View {
         case "ubuntu": return "ubuntu"
         case "kali": return "kali"
         case "steamos": return "steamos"
+        case "comet": return "comet"
         case "pop": return "pop"
         case "zorin": return "zorin"
         case "void": return "void"

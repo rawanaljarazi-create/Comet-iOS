@@ -56,16 +56,16 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Linux programs can take a photo with the iphone photo command; you take each photo yourself.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Allow Linux applications to connect to computers and services on your local network, and pair LinuxRunner with this device for JIT.</string>
+	<string>Allow Linux applications to connect to computers and services on your local network, and pair Comet with this device for JIT.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by LinuxRunner.</string>
+	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by Comet.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by LinuxRunner.</string>
+	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by Comet.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by LinuxRunner.</string>
+	<string>Linux programs you run (/dev/location) can read your location, and "Keep Linux Running in Background" uses a coarse location session so Linux keeps running while you use other apps. Your location is not stored or sent by Comet.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
-		<string>dev.linuxrunner.scene</string>
+		<string>com.vesperos.comet.scene</string>
 	</array>
 	<key>UIAppFonts</key>
 	<array>

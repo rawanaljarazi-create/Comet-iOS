@@ -68,7 +68,7 @@ static NSString *const TerminalUUID = @"TerminalUUID";
 }
 
 - (NSUserActivity *)stateRestorationActivityForScene:(UIScene *)scene {
-    NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:@"dev.linuxrunner.scene"];
+    NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:@"com.vesperos.comet.scene"];
     TerminalViewController *vc = (TerminalViewController *) self.window.rootViewController;
 #ifdef LINUXRUNNER
     vc = self.runnerTerminal;
