@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Deprecated & Archived:** This Comet for iOS repository (LinuxRunner fork) is deprecated and archived. Existing releases remain available to download, but it is no longer actively maintained.
+
 <p align="center">
   <img src="assets/branding/linuxrunner-icon.svg" alt="LinuxRunner" width="144">
 </p>
