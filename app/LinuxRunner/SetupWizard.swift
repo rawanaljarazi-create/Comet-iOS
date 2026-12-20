@@ -222,6 +222,7 @@ struct SetupWizardView: View {
             // Pop!_OS: Xfce until COSMIC's panel and dock are shown (COSMIC stays
             // selectable as experimental).
             if LRRuntimeBridge.activeFlavor() == "pop" && chosenDesktop == "linuxrunner" { chosenDesktop = "xfce" }
+            if LRRuntimeBridge.activeFlavor() == "comet" && chosenDesktop == "linuxrunner" { chosenDesktop = "comet" }
         }
         Section {
             let chosen = DesktopCatalog.option(chosenDesktop)
@@ -425,6 +426,7 @@ struct DesktopOption: Identifiable {
 // desktop-profile.sh. Pickers list only the available ones.
 enum DesktopCatalog {
     static var options: [DesktopOption] { [
+        DesktopOption(id: "comet", title: "Comet Game Mode", detail: "Boots straight into the fullscreen Comet Phase 2 console shell with soundtrack and controller support. Switch to Desktop mode anytime.", experimental: false, lightweight: true),
         DesktopOption(id: "linuxrunner", title: "LinuxRunner Desktop", detail: "Openbox with a panel and file manager. Fastest start and lowest memory use; best for first-time Linux users.", experimental: false, lightweight: true),
         DesktopOption(id: "xfce", title: "Xfce", detail: "The Xfce desktop: panel, menu, Thunar file manager and settings. On Kali, Kali's own desktop with its menu, themes and wallpaper.", experimental: false, lightweight: true),
         DesktopOption(id: "lxqt", title: "LXQt", detail: "A light, traditional Qt desktop with a start menu, panel and file manager.", experimental: false, lightweight: true),
@@ -463,7 +465,7 @@ enum DesktopCatalog {
         "debian": ["linuxrunner", "xfce", "lxqt", "i3", "wayfire", "plasma", "mate", "cinnamon", "budgie"],
         "ubuntu": ["linuxrunner", "gnome", "xfce", "mate", "cinnamon", "budgie"],
         "zorin": ["linuxrunner", "gnome"],
-        "comet": ["linuxrunner", "xfce", "gnome"],
+        "comet": ["comet", "linuxrunner", "xfce", "gnome"],
         "pop": ["linuxrunner", "xfce", "cosmic"],
         "kali": ["linuxrunner", "xfce"],
         "arch": ["linuxrunner", "lxqt", "i3", "enlightenment", "wayfire", "hyprland", "plasma", "xfce", "mate"],

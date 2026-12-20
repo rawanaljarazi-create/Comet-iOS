@@ -754,9 +754,13 @@ class Console:
             view.evaluate_javascript(js, -1, None, None, None, None, None)
 
     def desktop_mode(self):
+        if not os.path.isdir("/run/systemd/system"):
+            self.GLib.idle_add(lambda: self.app.quit() or False)
+            return True
         p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@desktop.service"], capture_output=True, text=True)
         if p.returncode:
-            raise RuntimeError(p.stderr.strip() or "could not switch")
+            self.GLib.idle_add(lambda: self.app.quit() or False)
+            return True
         return True
 
     # -- system update (vesper-comet-update; the root work runs as vesper-comet-update@apply|rollback.service)

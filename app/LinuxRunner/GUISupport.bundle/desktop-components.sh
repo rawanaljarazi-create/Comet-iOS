@@ -17,7 +17,8 @@ lr_stage() { lr_now=$(lr_ms); echo "DESKTOP_STARTUP: stage=$1 at_ms=$((lr_now - 
 # desktop starts instead, so Open Desktop keeps working.
 environment=${LR_DESKTOP_ENVIRONMENT:-}
 [ -n "$environment" ] && [ "$environment" != linuxrunner ] || environment=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/linuxrunner/desktop-environment" 2>/dev/null || echo linuxrunner)
-case "$environment" in plasma|lxqt|enlightenment|wayfire|hyprland|xfce|i3|gnome|mate|cinnamon|budgie|cosmic) ;; *) environment=linuxrunner;; esac
+case "$environment" in comet|plasma|lxqt|enlightenment|wayfire|hyprland|xfce|i3|gnome|mate|cinnamon|budgie|cosmic) ;; *) environment=linuxrunner;; esac
+if [ "$environment" = comet ] && ! command -v comet-session >/dev/null; then echo 'DESKTOP_STARTUP: comet=not-installed; starting the LinuxRunner desktop'; environment=linuxrunner; fi
 if [ "$environment" = xfce ] && ! command -v startxfce4 >/dev/null; then echo 'DESKTOP_STARTUP: xfce=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install Xfce)'; environment=linuxrunner; fi
 if [ "$environment" = lxqt ] && ! command -v startlxqt >/dev/null && ! command -v lxqt-session >/dev/null; then echo 'DESKTOP_STARTUP: lxqt=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install LXQt)'; environment=linuxrunner; fi
 if [ "$environment" = enlightenment ] && ! command -v enlightenment_start >/dev/null; then echo 'DESKTOP_STARTUP: enlightenment=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install Enlightenment)'; environment=linuxrunner; fi
@@ -59,7 +60,7 @@ case "$environment" in gnome|mate|cinnamon|budgie)
 esac
 qt_desktop=0
 case "$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '\"')" in arch|archarm|manjaro-arm|manjaro) qt_desktop=1;; esac
-if [ "$environment" = linuxrunner ]; then
+if [ "$environment" = linuxrunner ] || [ "$environment" = comet ]; then
 desktop_tools="openbox pcmanfm"
 [ "$qt_desktop" = 0 ] || desktop_tools="openbox pcmanfm-qt lxqt-panel"
 for tool in $desktop_tools; do command -v "$tool" >/dev/null || { echo "DESKTOP_STARTUP: missing=$tool; run Install Desktop Support"; exit 127; }; done
@@ -611,6 +612,10 @@ start_surface() {
  surface=$!
 }
 start_wm; start_panel; start_surface
+if [ "$environment" = comet ] && command -v comet-session >/dev/null; then
+ ( sleep 1; exec /usr/bin/comet-session ) >> "$session/comet.log" 2>&1 &
+ echo "DESKTOP_STARTUP: environment=comet autostart=comet-session"
+fi
 fi
 # Supervision. A panel or desktop-surface crash must not end the session: the X
 # server, window manager and open applications stay up and the component is

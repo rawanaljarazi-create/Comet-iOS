@@ -103,13 +103,18 @@
       "mode": "0644"
     },
     {
+      "name": "comet-icon.png",
+      "sha256": "8fb524be84bfce1da0312ced9d3032937e85fe95ac39f27d0719d7fda2467a20",
+      "mode": "0644"
+    },
+    {
       "name": "comet-index.html",
       "sha256": "537379bc7fa21e58a4c582fc948ce120bb84cafe1d062ae73d805c92f98d51f1",
       "mode": "0644"
     },
     {
       "name": "comet-launch.sh",
-      "sha256": "12677ccf03505378963a5d358a32c8065d96affd852f443f1796347f3851748e",
+      "sha256": "6d4ab53a3b2e4e13b6c82d4b9ca66cc2c099f4c258c14e2105d3435dddc78f10",
       "mode": "0755"
     },
     {
@@ -154,7 +159,7 @@
     },
     {
       "name": "comet-vesper-console",
-      "sha256": "951a9f41bd78b635b60fef0c9c6931e3d1eee16b4bdf9d4f03616da1edbbffbf",
+      "sha256": "80a02a73680913357cac57d56a2524764724418b1ba1a62c144928e78a105cf1",
       "mode": "0644"
     },
     {
@@ -164,12 +169,12 @@
     },
     {
       "name": "desktop-components.sh",
-      "sha256": "918d6c7d32442558ae069a0ef651730dc2559b0e1f32209e726135a03fcbcbc1",
+      "sha256": "d363689110043e80b055f903787ad1bb8c705277f9bd26ac6918adf44f4d0058",
       "mode": "0755"
     },
     {
       "name": "desktop-configure.sh",
-      "sha256": "83838414b01d826056b063b1b39ee097a7fbfed4e75cea316534b0294ef0a749",
+      "sha256": "c3d9d337bdfecfca1183d0c73ee6e5939b7511ff8c4fbe3c4634313ac3c4e7a8",
       "mode": "0755"
     },
     {
@@ -204,7 +209,7 @@
     },
     {
       "name": "desktop-profile.sh",
-      "sha256": "9b8c7b06721d2c8634cac59625ae7e10dc254bd1dad7f38f22399f8d8b6db958",
+      "sha256": "6b4dffe0173ac8b7d40a303118e15e40a032ee54d400cbdd905921ed2c441617",
       "mode": "0755"
     },
     {
@@ -434,7 +439,7 @@
     },
     {
       "name": "initialize-comet.sh",
-      "sha256": "e4a33075b2c73e7faf7076917e07aad757fcd63920204cfceb5cd1235e33db32",
+      "sha256": "cde05dfb829e824d7e6b9139715ea0534b830cfcb63503b4ea045d8e41b52d06",
       "mode": "0755"
     },
     {

@@ -84,6 +84,9 @@ desktop_missing() {
     desktop_commands_present || return 0
     [ -x desktop-probe ] || return 0
     [ "$(cat desktop-probe.key 2>/dev/null || true)" = "$(sha256sum desktop-probe.c | awk '{print $1}')" ] || return 0
+    if [ "$(cat /var/lib/linuxrunner/flavor 2>/dev/null || true)" = comet ]; then
+        [ -f /var/lib/linuxrunner/comet-initialized ] && [ -x /usr/bin/comet-session ] && [ -x /usr/bin/vesper-console ] && [ -r /usr/share/applications/comet-console.desktop ] && [ -r /usr/share/pixmaps/comet-console.png ] || return 0
+    fi
     return 1
 }
 audio_missing() {
@@ -368,6 +371,8 @@ apply_flavor() {
                 case "$lr_flavor" in pop) stage "Setting up Pop!_OS (System76's repository and defaults)";; zorin) stage "Setting up Zorin OS (Zorin's repositories and defaults)";; comet) stage "Setting up Comet Phase 2 (vesper-console, soundtrack, RetroArch)";; esac
                 printf '#include "%s";\nAPT::Status-Fd "3";\n' "$SUPPORT_DIR/apt-unattended.conf" > "$SUPPORT_DIR/apt-progress.conf"
                 APT_CONFIG="$SUPPORT_DIR/apt-progress.conf" /bin/sh "./initialize-$lr_flavor.sh" 3>> "$SUPPORT_DIR/apt-status" || support_fail PROFILE "$lr_flavor-initialization"
+            elif [ "$lr_flavor" = comet ]; then
+                /bin/sh ./initialize-comet.sh --refresh || true
             fi;;
     esac
 }

@@ -345,7 +345,7 @@ static int bootError;
         // Ubuntu-based flavors (Pop!_OS, Zorin OS): record which one, so desktop
         // setup layers its signed repository (GUISupport initialize-<flavor>.sh).
         NSString *flavor = ubuntu ? [LRRuntimeBridge activeFlavor] : nil;
-        NSString *flavorMarker = ([flavor isEqual:@"pop"] || [flavor isEqual:@"zorin"]) ? [NSString stringWithFormat:@"mkdir -p /var/lib/linuxrunner && printf '%%s\\n' %@ > /var/lib/linuxrunner/flavor\n", flavor] : @"";
+        NSString *flavorMarker = ([flavor isEqual:@"pop"] || [flavor isEqual:@"zorin"] || [flavor isEqual:@"comet"]) ? [NSString stringWithFormat:@"mkdir -p /var/lib/linuxrunner && printf '%%s\\n' %@ > /var/lib/linuxrunner/flavor\n", flavor] : @"";
         NSString *script = [NSString stringWithFormat:@"mkdir -p /var/log || exit 1\n%@(\n%@\n) >>/var/log/linuxrunner-initialize.log 2>&1\nwhile :; do sleep 3600; done\n", flavorMarker, initializer];
         command = @[@"/bin/sh", @"-c", script];
         if (nixos) {

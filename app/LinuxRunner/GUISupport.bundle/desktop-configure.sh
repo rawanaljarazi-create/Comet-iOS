@@ -25,6 +25,37 @@ if [ "$apps/$terminal" != /usr/share/applications/debian-xterm.desktop ] &&
  chmod 600 "$panel.new"; mv "$panel.new" "$panel"
  echo 'DESKTOP_CONFIG: managed panel launchers resolved from installed desktop entries'
 fi
+# When Comet Game Mode is installed, add a one-tap launcher to the lxpanel
+# launchbar and to ~/Desktop so Game Mode is immediately visible on LinuxRunner Desktop.
+if [ -r /usr/share/applications/comet-console.desktop ]; then
+ if [ -f "$panel" ] && ! grep -q 'comet-console.desktop' "$panel"; then
+  awk '
+   /type=launchbar/ { in_lb=1 }
+   in_lb && /Config *\{/ && !done {
+    print
+    print "  Button {"
+    print "   id=/usr/share/applications/comet-console.desktop"
+    print "  }"
+    done=1
+    next
+   }
+   { print }
+  ' "$panel" > "$panel.new" && chmod 600 "$panel.new" && mv "$panel.new" "$panel"
+  echo 'DESKTOP_CONFIG: added Comet Game Mode launcher to panel launchbar'
+ fi
+ comet_desktop_dir="$HOME/Desktop"
+ if command -v xdg-user-dir >/dev/null 2>&1; then
+  cand=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+  case "$cand" in /*) comet_desktop_dir=$cand;; esac
+ fi
+ case "$comet_desktop_dir" in /*)
+  mkdir -p "$comet_desktop_dir"
+  cp /usr/share/applications/comet-console.desktop "$comet_desktop_dir/Comet-Game-Mode.desktop.new"
+  chmod 755 "$comet_desktop_dir/Comet-Game-Mode.desktop.new"
+  mv "$comet_desktop_dir/Comet-Game-Mode.desktop.new" "$comet_desktop_dir/Comet-Game-Mode.desktop"
+  ;;
+ esac
+fi
 put desktop-theme.conf "$base/share/themes/LinuxRunner/openbox-3/themerc"
 # The 4:3 wallpaper left bars on the 16:9 desktop in "fit"; "crop" fills it.
 # Migrate only the unchanged managed default (mode fit + LinuxRunner wallpaper).
