@@ -17,7 +17,7 @@ mkdir -p "$appex"
 # The bundled StikJIT.swiftinterface was emitted by Swift 6.4 and spells types
 # with module selectors (Swift::Sendable, Foundation::URL, ...), which older
 # compilers (Xcode 26.x) cannot parse. Compile the helper against a private copy
-# of the framework whose interfaces use plain dotted qualification instead; the
+# of the framework whose interfaces drop the module-selector prefixes instead; the
 # shipped framework itself stays the original, unmodified one.
 framework_for_compile=$framework
 if grep -q '::' "$framework/StikJIT.framework/Modules/StikJIT.swiftmodule/"*.swiftinterface 2>/dev/null; then
@@ -29,7 +29,7 @@ if grep -q '::' "$framework/StikJIT.framework/Modules/StikJIT.swiftmodule/"*.swi
 import pathlib, re, sys
 for f in pathlib.Path(sys.argv[1]).glob('*.swiftinterface'):
     text = f.read_text()
-    f.write_text(re.sub(r'\b([A-Za-z_][A-Za-z0-9_]*)::', r'\1.', text))
+    f.write_text(re.sub(r'\b[A-Za-z_][A-Za-z0-9_]*::', '', text))
 PYCOMPAT
     framework_for_compile="$compat"
     echo "Using module-selector-free StikJIT interface copy for compilation"
