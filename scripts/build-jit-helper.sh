@@ -14,8 +14,28 @@ appex="$work/LinuxRunnerJITHelper.appex"
 mkdir -p "$work"
 [ ! -e "$appex" ] || mv "$appex" "$work/previous-$$.appex"
 mkdir -p "$appex"
+# The bundled StikJIT.swiftinterface was emitted by Swift 6.4 and spells types
+# with module selectors (Swift::Sendable, Foundation::URL, ...), which older
+# compilers (Xcode 26.x) cannot parse. Compile the helper against a private copy
+# of the framework whose interfaces use plain dotted qualification instead; the
+# shipped framework itself stays the original, unmodified one.
+framework_for_compile=$framework
+if grep -q '::' "$framework/StikJIT.framework/Modules/StikJIT.swiftmodule/"*.swiftinterface 2>/dev/null; then
+    compat="$work/compat-frameworks"
+    [ ! -e "$compat" ] || mv "$compat" "$work/previous-compat-$$"
+    mkdir -p "$compat"
+    ditto "$framework/StikJIT.framework" "$compat/StikJIT.framework"
+    python3 - "$compat/StikJIT.framework/Modules/StikJIT.swiftmodule" <<'PYCOMPAT'
+import pathlib, re, sys
+for f in pathlib.Path(sys.argv[1]).glob('*.swiftinterface'):
+    text = f.read_text()
+    f.write_text(re.sub(r'\b([A-Za-z_][A-Za-z0-9_]*)::', r'\1.', text))
+PYCOMPAT
+    framework_for_compile="$compat"
+    echo "Using module-selector-free StikJIT interface copy for compilation"
+fi
 xcrun -sdk iphoneos swiftc -target arm64-apple-ios17.4 -O -parse-as-library -application-extension \
-    -module-name LinuxRunnerJITHelper -F "$framework" -framework StikJIT \
+    -module-name LinuxRunnerJITHelper -F "$framework_for_compile" -framework StikJIT \
     -Xlinker -e -Xlinker _NSExtensionMain \
     -Xlinker -rpath -Xlinker @executable_path/../../Frameworks \
     app/LinuxRunnerJITHelper/JITHelper.swift -o "$appex/LinuxRunnerJITHelper"
