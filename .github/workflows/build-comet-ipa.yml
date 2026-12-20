@@ -1,0 +1,94 @@
+name: Build Comet iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Comet-iOS
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Initialize required pinned submodules
+        run: |
+          git submodule update --init --recursive --checkout -- deps/libapps deps/libarchive deps/glslang deps/spirv-cross
+
+      - name: Install build dependencies (Meson, Ninja, CMake, LLD, Rust iOS target)
+        run: |
+          brew install meson ninja cmake lld
+          LLD_BIN="$(brew --prefix lld)/bin"
+          echo "$LLD_BIN" >> "$GITHUB_PATH"
+          export PATH="$LLD_BIN:$PATH"
+          rustup target add aarch64-apple-ios
+          which ld.lld meson ninja cmake cargo xcodebuild
+
+      - name: Build ad-hoc signed Comet IPA (with interpreter + built-in JIT helper)
+        env:
+          LINUXRUNNER_JIT: "YES"
+          BUNDLE_ID: "com.vesperos.comet"
+          APP_NAME: "Comet"
+          ARTIFACT_NAME: "Comet-1.0.0-alpha9-ios"
+        run: |
+          scripts/build-ipa.sh --unsigned
+          ls -lh build/releases/
+
+      - name: Upload Comet IPA release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Comet-1.0.0-alpha9-ios
+          path: |
+            build/releases/Comet-1.0.0-alpha9-ios.ipa
+            build/releases/Comet-1.0.0-alpha9-ios.ipa.sha256
+            build/releases/Comet-1.0.0-alpha9-ios.validation.json
+            build/releases/SIGNING-STATUS.txt
+          if-no-files-found: error
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
